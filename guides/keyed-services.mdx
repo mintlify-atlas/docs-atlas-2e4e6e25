@@ -1,0 +1,123 @@
+---
+title: "Register keyed DI services with the KeySelector property"
+description: "Register services under string or type-based keys using the KeySelector property, then resolve them with IKeyedServiceProvider or FromKeyedServices."
+---
+
+Keyed services, introduced in .NET 8, let you register multiple implementations of the same interface and resolve a specific one by a key at runtime. ServiceScan supports keyed registration through the `KeySelector` property on `GenerateServiceRegistrations`.
+
+## The KeySelector property
+
+`KeySelector` tells the generator how to compute the key string for each implementation type it discovers. You provide the name of either a method in the containing type, or a field/property member on each implementation type itself.
+
+There are three resolution modes:
+
+1. **Generic static method** — a method in the containing type, generic over the implementation, returning `string`
+2. **Non-generic static method with `Type` parameter** — a method in the containing type accepting a `Type`, returning `string`
+3. **Constant field or static property on the implementation type** — the generator reads the member by name from each found type
+
+## Mode 1 — Generic static method
+
+Define a static method in the same class as the attributed partial method. The method must be generic and return a `string`. The generator calls it once per discovered type, substituting the concrete type for the type parameter.
+
+```csharp
+public static partial class ServicesExtensions
+{
+    private static string GetKey<T>() => typeof(T).Name.Replace("Service", "");
+
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IService),
+        KeySelector = nameof(GetKey),
+        Lifetime = ServiceLifetime.Transient)]
+    public static partial IServiceCollection AddKeyedServices(this IServiceCollection services);
+}
+```
+
+Generated output:
+
+```csharp
+return services
+    .AddKeyedTransient<IService, MyService1>(GetKey<MyService1>())
+    .AddKeyedTransient<IService, MyService2>(GetKey<MyService2>());
+```
+
+## Mode 2 — Non-generic static method with Type parameter
+
+If you prefer not to use generics, define a static method that accepts a `Type` argument. The generator passes `typeof(T)` for each discovered type.
+
+```csharp
+public static partial class ServicesExtensions
+{
+    private static string GetKey(Type type) => type.Name.Replace("Service", "");
+
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IService),
+        KeySelector = nameof(GetKey),
+        Lifetime = ServiceLifetime.Transient)]
+    public static partial IServiceCollection AddKeyedServices(this IServiceCollection services);
+}
+```
+
+Generated output:
+
+```csharp
+return services
+    .AddKeyedTransient<IService, MyService1>(GetKey(typeof(MyService1)))
+    .AddKeyedTransient<IService, MyService2>(GetKey(typeof(MyService2)));
+```
+
+## Mode 3 — Constant field or static property on the implementation type
+
+When each implementation defines its own key as a `const` field or `static` property, pass the member name as a string to `KeySelector`. The generator looks up that member on each discovered type and emits a reference to it.
+
+```csharp
+public interface IService { }
+
+public class MyService1 : IService
+{
+    public const string Key = "service1";
+}
+
+public class MyService2 : IService
+{
+    public const string Key = "service2";
+}
+```
+
+```csharp
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(IService),
+    KeySelector = "Key",
+    Lifetime = ServiceLifetime.Transient)]
+public static partial IServiceCollection AddKeyedServices(this IServiceCollection services);
+```
+
+Generated output:
+
+```csharp
+return services
+    .AddKeyedTransient<IService, MyService1>(MyService1.Key)
+    .AddKeyedTransient<IService, MyService2>(MyService2.Key);
+```
+
+## Resolving keyed services
+
+Once registered, keyed services can be resolved in two ways.
+
+**Constructor injection** using `[FromKeyedServices]`:
+
+```csharp
+public class MyController(
+    [FromKeyedServices("service1")] IService service1,
+    [FromKeyedServices("service2")] IService service2)
+{ }
+```
+
+**Manual resolution** using `IKeyedServiceProvider`:
+
+```csharp
+var service = serviceProvider.GetRequiredKeyedService<IService>("service1");
+```
+
+<Note>
+  Keyed services require .NET 8 or later and `Microsoft.Extensions.DependencyInjection` 8.0+. The `AddKeyed*` methods are not available in earlier versions.
+</Note>

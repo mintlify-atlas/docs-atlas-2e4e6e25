@@ -1,0 +1,191 @@
+---
+title: "Registering services with GenerateServiceRegistrations"
+description: "Use the GenerateServiceRegistrations attribute to auto-register services by lifetime, interface, and naming patterns — with zero runtime reflection."
+---
+
+The `[GenerateServiceRegistrations]` attribute is the primary way to register services with ServiceScan. You place it on a partial method that accepts an `IServiceCollection` parameter, and the source generator writes the complete implementation at compile time. There is no runtime assembly scanning and no startup overhead.
+
+## Declaring the partial method
+
+The method you annotate must satisfy three requirements:
+
+- Its containing type must be `partial`
+- The method itself must be `partial`
+- It must accept an `IServiceCollection` parameter (or return one)
+
+```csharp
+public static partial class ServicesExtensions
+{
+    [GenerateServiceRegistrations(AssignableTo = typeof(IMyService), Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+}
+```
+
+The generator produces the implementation automatically:
+
+```csharp
+public static partial class ServicesExtensions
+{
+    public static partial IServiceCollection AddServices(this IServiceCollection services)
+    {
+        return services
+            .AddScoped<IMyService, ServiceImplementation1>()
+            .AddScoped<IMyService, ServiceImplementation2>();
+    }
+}
+```
+
+Then call the method on your `IServiceCollection` instance — for example, in `Program.cs` or a `Startup` class:
+
+```csharp
+services.AddServices();
+```
+
+## Choosing a service lifetime
+
+Set the `Lifetime` property to one of the three `ServiceLifetime` values. When `Lifetime` is omitted, `Transient` is used.
+
+<Tabs>
+  <Tab title="Singleton">
+    Registered once for the application lifetime. All consumers share the same instance.
+
+    ```csharp
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IMyService),
+        Lifetime = ServiceLifetime.Singleton)]
+    public static partial IServiceCollection AddSingletonServices(this IServiceCollection services);
+    ```
+
+    Generated output:
+
+    ```csharp
+    return services
+        .AddSingleton<IMyService, ServiceImplementation1>()
+        .AddSingleton<IMyService, ServiceImplementation2>();
+    ```
+  </Tab>
+  <Tab title="Scoped">
+    Registered once per request scope. Typical for services that should be shared within a single HTTP request.
+
+    ```csharp
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IMyService),
+        Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddScopedServices(this IServiceCollection services);
+    ```
+
+    Generated output:
+
+    ```csharp
+    return services
+        .AddScoped<IMyService, ServiceImplementation1>()
+        .AddScoped<IMyService, ServiceImplementation2>();
+    ```
+  </Tab>
+  <Tab title="Transient">
+    A new instance is created every time the service is resolved. This is the default when `Lifetime` is not specified.
+
+    ```csharp
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IMyService),
+        Lifetime = ServiceLifetime.Transient)]
+    public static partial IServiceCollection AddTransientServices(this IServiceCollection services);
+    ```
+
+    Generated output:
+
+    ```csharp
+    return services
+        .AddTransient<IMyService, ServiceImplementation1>()
+        .AddTransient<IMyService, ServiceImplementation2>();
+    ```
+  </Tab>
+</Tabs>
+
+## Registering as a specific interface with AssignableTo
+
+`AssignableTo` is the most common filter. It restricts the scan to types that implement or inherit the specified type, and uses that type as the service type in the registration.
+
+```csharp
+// Registers all IValidator<> implementations as their closed generic service type.
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(IValidator<>),
+    Lifetime = ServiceLifetime.Singleton)]
+public static partial IServiceCollection AddValidators(this IServiceCollection services);
+```
+
+Open generics are fully supported. For each discovered type the generator resolves the closed form:
+
+```csharp
+return services
+    .AddSingleton<IValidator<CreateOrderRequest>, CreateOrderRequestValidator>()
+    .AddSingleton<IValidator<UpdateOrderRequest>, UpdateOrderRequestValidator>();
+```
+
+## Registering as implemented interfaces
+
+When `AsImplementedInterfaces = true`, each type is registered once for every interface it implements (excluding `IDisposable` and `IAsyncDisposable`), instead of being registered against `AssignableTo`.
+
+```csharp
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Repository",
+    AsImplementedInterfaces = true,
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddRepositories(this IServiceCollection services);
+```
+
+For a class `OrderRepository : IOrderRepository, IReadRepository`, this produces:
+
+```csharp
+return services
+    .AddScoped<IOrderRepository, OrderRepository>()
+    .AddScoped<IReadRepository, OrderRepository>();
+```
+
+## Registering as self with AsSelf
+
+Setting `AsSelf = true` registers each type with its own concrete type as the service key.
+
+```csharp
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(AbstractHandler),
+    AsSelf = true,
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddHandlers(this IServiceCollection services);
+```
+
+### Combining AsSelf with AsImplementedInterfaces
+
+When both `AsSelf = true` and `AsImplementedInterfaces = true` are set together, ServiceScan registers the concrete type once, then forwards each interface registration to the same concrete instance using `GetRequiredService`. This avoids creating separate instances per interface.
+
+```csharp
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Service",
+    AsSelf = true,
+    AsImplementedInterfaces = true,
+    Lifetime = ServiceLifetime.Singleton)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+For `MyService : IServiceA, IServiceB`, the generated output is:
+
+```csharp
+return services
+    .AddSingleton<MyService, MyService>()
+    .AddSingleton<IServiceA>(s => s.GetRequiredService<MyService>())
+    .AddSingleton<IServiceB>(s => s.GetRequiredService<MyService>());
+```
+
+<Note>
+  The forwarding pattern is only generated when both `AsSelf` and `AsImplementedInterfaces` are `true` at the same time. Using either flag alone produces straightforward registrations without a factory delegate.
+</Note>
+
+## Stacking multiple attributes
+
+You can apply `[GenerateServiceRegistrations]` multiple times on the same method to produce multiple batches of registrations in a single generated body:
+
+```csharp
+[GenerateServiceRegistrations(AssignableTo = typeof(IRequestHandler<>),  Lifetime = ServiceLifetime.Transient)]
+[GenerateServiceRegistrations(AssignableTo = typeof(IRequestHandler<,>), Lifetime = ServiceLifetime.Transient)]
+private static partial IServiceCollection AddMediatRHandlers(this IServiceCollection services);
+```

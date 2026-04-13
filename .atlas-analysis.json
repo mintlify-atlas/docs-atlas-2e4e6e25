@@ -1,0 +1,96 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "ServiceScan.SourceGenerator",
+  "projectDescription": "A C# source generator that performs compile-time assembly scanning to automatically register services with Microsoft.Extensions.DependencyInjection, enabling AOT-compatible, zero-overhead dependency injection setup.",
+  "theme": "luma",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/registering-services",
+              "guides/filtering-types",
+              "guides/keyed-services",
+              "guides/scan-for-types",
+              "guides/multi-assembly"
+            ]
+          },
+          {
+            "group": "Examples",
+            "pages": [
+              "examples/fluentvalidation",
+              "examples/mediatr",
+              "examples/minimal-api-endpoints",
+              "examples/ef-core",
+              "examples/options"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "API Reference",
+            "pages": [
+              "reference/generate-service-registrations",
+              "reference/scan-for-types",
+              "reference/diagnostics"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Compile-time assembly scanning — no runtime reflection or startup overhead",
+    "AOT (Ahead-of-Time) compilation compatibility",
+    "Flexible type filtering by interface, base class, name pattern, or attribute",
+    "Support for Singleton, Scoped, and Transient lifetimes",
+    "Keyed service registration via KeySelector",
+    "Custom type handlers via ScanForTypes attribute",
+    "HandlerTemplate for inline expression-based type processing",
+    "Multi-assembly scanning via AssemblyNameFilter wildcards",
+    "Open generic type registration support",
+    "Collection return support (Type[] / IEnumerable<Type>)"
+  ],
+  "publicApiSurface": [
+    "GenerateServiceRegistrationsAttribute",
+    "ScanForTypesAttribute",
+    "GenerateServiceRegistrationsAttribute.AssignableTo",
+    "GenerateServiceRegistrationsAttribute.Lifetime",
+    "GenerateServiceRegistrationsAttribute.AsImplementedInterfaces",
+    "GenerateServiceRegistrationsAttribute.AsSelf",
+    "GenerateServiceRegistrationsAttribute.TypeNameFilter",
+    "GenerateServiceRegistrationsAttribute.AttributeFilter",
+    "GenerateServiceRegistrationsAttribute.FromAssemblyOf",
+    "GenerateServiceRegistrationsAttribute.AssemblyNameFilter",
+    "GenerateServiceRegistrationsAttribute.KeySelector",
+    "GenerateServiceRegistrationsAttribute.ExcludeAssignableTo",
+    "GenerateServiceRegistrationsAttribute.ExcludeByTypeName",
+    "GenerateServiceRegistrationsAttribute.ExcludeByAttribute",
+    "ScanForTypesAttribute.Handler",
+    "ScanForTypesAttribute.HandlerTemplate",
+    "ScanForTypesAttribute.AssignableTo",
+    "ScanForTypesAttribute.TypeNameFilter",
+    "ScanForTypesAttribute.AttributeFilter",
+    "ScanForTypesAttribute.FromAssemblyOf",
+    "ScanForTypesAttribute.AssemblyNameFilter",
+    "ScanForTypesAttribute.ExcludeAssignableTo",
+    "ScanForTypesAttribute.ExcludeByTypeName",
+    "ScanForTypesAttribute.ExcludeByAttribute"
+  ]
+}

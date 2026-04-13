@@ -1,0 +1,96 @@
+---
+title: "Auto-map Minimal API endpoints using ScanForTypes"
+description: "Use ScanForTypes with a static Handler to automatically discover and map every Minimal API endpoint class without maintaining a manual registration list."
+---
+
+As a Minimal API project grows, you end up with a long list of manual `app.MapGet(...)` calls or explicit invocations of each endpoint's mapping method. ServiceScan's `[ScanForTypes]` attribute with a `Handler` pointing to a static method on each found type eliminates that list entirely — the generator calls the mapping method on every endpoint class it discovers.
+
+## Pattern overview
+
+The pattern relies on a static abstract interface method, a feature introduced in C# 11. Each endpoint class implements the interface and provides its own `MapEndpoint` implementation. ServiceScan then generates calls to that method for every class it finds.
+
+## Setup
+
+<Steps>
+  <Step title="Define the IEndpoint interface">
+    Declare a shared interface with a static abstract method that each endpoint must implement:
+
+    ```csharp
+    public interface IEndpoint
+    {
+        abstract static void MapEndpoint(IEndpointRouteBuilder endpoints);
+    }
+    ```
+  </Step>
+
+  <Step title="Implement endpoint classes">
+    Create a class for each endpoint and implement the interface:
+
+    ```csharp
+    public class HelloWorldEndpoint : IEndpoint
+    {
+        public static void MapEndpoint(IEndpointRouteBuilder endpoints)
+        {
+            endpoints.MapGet("/", () => "Hello World!");
+        }
+    }
+    ```
+
+    Add as many endpoint classes as your application needs. ServiceScan discovers them all automatically.
+  </Step>
+
+  <Step title="Declare the mapping method">
+    Add a partial method to a static class. Set `AssignableTo` to `IEndpoint` and set `Handler` to `nameof(IEndpoint.MapEndpoint)`. The generator calls `T.MapEndpoint(endpoints)` for each discovered type, where `T` is the concrete endpoint class:
+
+    ```csharp
+    using ServiceScan.SourceGenerator;
+
+    public static partial class ServiceCollectionExtensions
+    {
+        [ScanForTypes(
+            AssignableTo = typeof(IEndpoint),
+            Handler = nameof(IEndpoint.MapEndpoint))]
+        public static partial IEndpointRouteBuilder MapEndpoints(
+            this IEndpointRouteBuilder endpoints);
+    }
+    ```
+  </Step>
+
+  <Step title="What the generator produces">
+    For the `HelloWorldEndpoint` example, the generated implementation looks like this:
+
+    ```csharp
+    public static partial class ServiceCollectionExtensions
+    {
+        public static partial IEndpointRouteBuilder MapEndpoints(
+            this IEndpointRouteBuilder endpoints)
+        {
+            HelloWorldEndpoint.MapEndpoint(endpoints);
+            return endpoints;
+        }
+    }
+    ```
+
+    Each new endpoint class you add is automatically included in the next build — no changes to this method are needed.
+  </Step>
+
+  <Step title="Call it in startup">
+    Invoke `MapEndpoints` on the `WebApplication` instance, which implements `IEndpointRouteBuilder`:
+
+    ```csharp
+    app.MapEndpoints();
+    ```
+  </Step>
+</Steps>
+
+## Comparison to manual registration
+
+Without ServiceScan you would need to call each endpoint's mapping method explicitly:
+
+```csharp
+HelloWorldEndpoint.MapEndpoint(app);
+AnotherEndpoint.MapEndpoint(app);
+// ... one line per endpoint
+```
+
+With ServiceScan, you call `app.MapEndpoints()` once and the generator maintains the list for you.

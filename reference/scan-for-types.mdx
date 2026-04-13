@@ -1,0 +1,174 @@
+---
+title: "ScanForTypes attribute — parameters and return types"
+description: "Complete reference for the [ScanForTypes] attribute, covering Handler, HandlerTemplate, return-type behavior, and all type-filtering parameters."
+---
+
+`ScanForTypes` lets you run arbitrary code for each type discovered during a compile-time scan rather than emitting standard DI registrations. Use it when you need to map, collect, or process types in ways the `GenerateServiceRegistrations` attribute does not support. It cannot be combined with `GenerateServiceRegistrations` on the same method — doing so raises [DI0014](/reference/diagnostics).
+
+## Return type behavior
+
+The return type of the partial method controls how the generated code invokes the handler and what it returns:
+
+| Return type | Handler | Behavior |
+|---|---|---|
+| `void` | Required | Calls `Handler` or expands `HandlerTemplate` as a statement for each found type |
+| First parameter type | Required | Same as `void` but returns the first parameter at the end |
+| `Type[]` / `IEnumerable<Type>` | Not used | Returns an array or enumerable of all matched `Type` objects |
+| `TResponse[]` / `IEnumerable<TResponse>` | Required | Maps each found type to `TResponse` using `Handler`; the handler's return type must match `TResponse` |
+
+## Parameters
+
+<ParamField path="Handler" type="string?">
+  The name of a method to invoke for each discovered type. Incompatible with `HandlerTemplate` — setting both raises [DI0016](/reference/diagnostics).
+
+  Point this property to one of the following:
+
+  - **A generic method in the containing type.** The generator calls it with the discovered type bound to the first type parameter. Additional type parameters constrain which types are matched (e.g., a `where T : new()` constraint on the second type parameter automatically excludes types without a public parameterless constructor). The method must accept the same parameters as the attributed method.
+  - **A static method name on each found type.** The generator calls `T.MethodName(...)` for every discovered type `T`.
+
+  When the method returns `TResponse[]` or `IEnumerable<TResponse>`, the handler must return `TResponse`; a mismatch raises [DI0015](/reference/diagnostics).
+
+  `Handler` is required unless the method returns `Type[]` or `IEnumerable<Type>`. Omitting it in other cases raises [DI0013](/reference/diagnostics).
+
+  **Example:** `Handler = nameof(RegisterType)`
+</ParamField>
+
+<ParamField path="HandlerTemplate" type="string?">
+  An expression template evaluated at code-generation time for each discovered type. Incompatible with `Handler` — setting both raises [DI0016](/reference/diagnostics).
+
+  Use `T` as a placeholder; the generator replaces it with the fully-qualified name of each matched type.
+
+  - **For `void` methods (or methods returning their first parameter):** the template is emitted as a statement. A semicolon is appended automatically if the template does not already end with one.
+  - **For collection-returning methods:** the template is emitted as the element expression for each collection entry.
+
+  Use `HandlerTemplate` instead of `Handler` when you need to pass extra arguments, call static methods with multiple parameters, or use `typeof(T)` expressions that the generic-method pattern cannot express.
+
+  **Examples:**
+  - `HandlerTemplate = "new T(options)"` — construct each type with a local variable
+  - `HandlerTemplate = "T.Create(context, logger)"` — call a static factory with multiple args
+  - `HandlerTemplate = "new HandlerDescriptor(typeof(T), category)"` — mix `typeof` with other args
+</ParamField>
+
+<ParamField path="AssignableTo" type="Type?">
+  Only include types assignable to this type. Supports open generics such as `typeof(IEntityTypeConfiguration<>)`.
+
+  **Example:** `AssignableTo = typeof(IEndpoint)`
+</ParamField>
+
+<ParamField path="FromAssemblyOf" type="Type?">
+  Scan the assembly that contains the specified type. If neither `FromAssemblyOf` nor `AssemblyNameFilter` is provided, the assembly containing the attributed method is scanned.
+
+  Mutually exclusive with `AssemblyNameFilter` — setting both raises [DI0012](/reference/diagnostics).
+
+  **Example:** `FromAssemblyOf = typeof(Startup)`
+</ParamField>
+
+<ParamField path="AssemblyNameFilter" type="string?">
+  Scan all loaded assemblies whose name matches this pattern. Supports `*` wildcards and comma-separated patterns.
+
+  Mutually exclusive with `FromAssemblyOf` — setting both raises [DI0012](/reference/diagnostics).
+
+  <Warning>Keep the filter narrow. Scanning many assemblies increases build times and degrades editor performance.</Warning>
+
+  **Example:** `"My.Product.*"`
+</ParamField>
+
+<ParamField path="TypeNameFilter" type="string?">
+  Filter scanned types by their fully-qualified name. Supports `*` wildcards and comma-separated patterns.
+
+  **Example:** `"*Handler,*Processor"`
+</ParamField>
+
+<ParamField path="AttributeFilter" type="Type?">
+  Only include types decorated with the specified attribute type.
+
+  **Example:** `AttributeFilter = typeof(OptionAttribute)`
+</ParamField>
+
+<ParamField path="ExcludeAssignableTo" type="Type?">
+  Exclude types that are assignable to the specified type.
+
+  **Example:** `ExcludeAssignableTo = typeof(AbstractBase)`
+</ParamField>
+
+<ParamField path="ExcludeByTypeName" type="string?">
+  Exclude types whose fully-qualified name matches this pattern. Supports `*` wildcards and comma-separated patterns.
+
+  **Example:** `"*Abstract*,*Base*"`
+</ParamField>
+
+<ParamField path="ExcludeByAttribute" type="Type?">
+  Exclude types decorated with the specified attribute type.
+
+  **Example:** `ExcludeByAttribute = typeof(ExcludeFromScanAttribute)`
+</ParamField>
+
+## Usage examples
+
+### Discover and map Minimal API endpoints
+
+```csharp
+public interface IEndpoint
+{
+    abstract static void MapEndpoint(IEndpointRouteBuilder endpoints);
+}
+
+public static partial class ServiceCollectionExtensions
+{
+    // Handler points to a static method on each found type
+    [ScanForTypes(AssignableTo = typeof(IEndpoint), Handler = nameof(IEndpoint.MapEndpoint))]
+    public static partial IEndpointRouteBuilder MapEndpoints(
+        this IEndpointRouteBuilder endpoints);
+}
+```
+
+### Register Options types with a custom handler
+
+```csharp
+[ScanForTypes(AttributeFilter = typeof(OptionAttribute), Handler = nameof(AddOption))]
+public static partial IServiceCollection AddOptions(
+    this IServiceCollection services, IConfiguration configuration);
+
+// Generic handler in the same containing type
+private static void AddOption<T>(IServiceCollection services, IConfiguration configuration)
+    where T : class
+{
+    var key = typeof(T).GetCustomAttribute<OptionAttribute>()?.Section;
+    var section = key is null ? configuration : configuration.GetSection(key);
+    services.Configure<T>(section);
+}
+```
+
+### Return a collection of matched types
+
+```csharp
+// No Handler — returns Type[] directly
+[ScanForTypes(AssignableTo = typeof(IService))]
+public static partial Type[] GetAllServiceTypes();
+```
+
+### Map matched types to a custom result type
+
+```csharp
+[ScanForTypes(AssignableTo = typeof(IService), Handler = nameof(Describe))]
+public static partial ServiceDescriptor[] GetServiceDescriptors();
+
+private static ServiceDescriptor Describe<T>() where T : IService
+    => ServiceDescriptor.Transient(typeof(IService), typeof(T));
+```
+
+### Use HandlerTemplate to pass extra arguments
+
+```csharp
+// Instantiate with constructor arguments
+[ScanForTypes(AssignableTo = typeof(IPlugin), HandlerTemplate = "new T(options)")]
+public static partial IPlugin[] CreatePlugins(PluginOptions options);
+
+// Call a multi-parameter static factory
+[ScanForTypes(AssignableTo = typeof(IPipelineStep), HandlerTemplate = "T.Create(context, logger)")]
+public static partial IPipelineStep[] BuildSteps(PipelineContext context, ILogger logger);
+
+// Void method — template becomes a statement
+[ScanForTypes(AssignableTo = typeof(IPlugin), HandlerTemplate = "registry.Add(new T(options))")]
+public static partial void RegisterPlugins(PluginRegistry registry, PluginOptions options);
+```

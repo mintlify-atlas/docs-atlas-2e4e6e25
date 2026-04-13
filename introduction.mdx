@@ -1,0 +1,65 @@
+---
+title: "ServiceScan.SourceGenerator: compile-time DI scanning"
+description: "A C# Roslyn source generator that scans assemblies at compile time to produce DI registrations — fully AOT-compatible, with no startup overhead."
+---
+
+ServiceScan.SourceGenerator is a C# Roslyn source generator that automates service registration for Microsoft.Extensions.DependencyInjection. Instead of scanning your assemblies at application startup, it does that work during the build and writes the registration code directly into your project — so by the time your app runs, the code is already there.
+
+## The problem it solves
+
+Manually registering every service in `Program.cs` is repetitive and error-prone. Runtime scanning libraries like [Scrutor](https://github.com/khellang/Scrutor/) solve that maintenance problem, but they do it by reflecting over your assemblies every time the application starts. That approach has two costs:
+
+- **Startup latency** — assembly scanning with reflection adds measurable time to every cold start.
+- **AOT incompatibility** — .NET Native AOT publishing requires that all types and members used by the application are statically known at build time. Reflection-based scanning violates this requirement.
+
+ServiceScan.SourceGenerator removes both costs by moving the scanning step to compile time.
+
+## How it works
+
+ServiceScan plugs into the Roslyn compiler pipeline as an incremental source generator. When you build your project, the generator reads the `[GenerateServiceRegistrations]` attributes you've placed on partial methods, discovers all matching types in the specified assembly, and emits a complete method implementation as a new `.cs` file in your compilation.
+
+The result is ordinary, readable C# code that registers each service with the exact `Add*` calls you would have written by hand — no reflection at runtime, no hidden startup work.
+
+<Info>
+  Because ServiceScan runs entirely at compile time, it is listed as a build-time-only dependency in your project file. It adds no runtime assembly to your application.
+</Info>
+
+## Key capabilities
+
+<CardGroup cols={2}>
+  <Card title="Register services" icon="layer-group" href="/guides/registering-services">
+    Use `[GenerateServiceRegistrations]` to auto-register types by interface, name pattern, or attribute.
+  </Card>
+  <Card title="Filter types" icon="filter" href="/guides/filtering-types">
+    Narrow registrations with `AssignableTo`, `TypeNameFilter`, `AttributeFilter`, and exclusion rules.
+  </Card>
+  <Card title="Keyed services" icon="key" href="/guides/keyed-services">
+    Register types as keyed services using a static method or a constant defined on the implementation type.
+  </Card>
+  <Card title="Scan for types" icon="magnifying-glass" href="/guides/scan-for-types">
+    Use `[ScanForTypes]` to invoke custom handlers or build collections from matched types without registering them as DI services.
+  </Card>
+  <Card title="Multi-assembly scanning" icon="database" href="/guides/multi-assembly">
+    Scan across multiple assemblies using `AssemblyNameFilter` with wildcard patterns.
+  </Card>
+  <Card title="API reference" icon="book" href="/reference/generate-service-registrations">
+    Complete reference for every attribute property and the diagnostics the generator can emit.
+  </Card>
+</CardGroup>
+
+## Comparison with runtime scanning
+
+<Note>
+  ServiceScan is inspired by Scrutor and offers a similar declarative API. The fundamental difference is **when** the scanning happens.
+</Note>
+
+| | ServiceScan.SourceGenerator | Scrutor / runtime scanning |
+|---|---|---|
+| **Scanning runs** | At compile time | At application startup |
+| **Native AOT** | Supported | Not supported |
+| **Startup overhead** | None | Adds reflection cost per cold start |
+| **Visibility** | Generated code is readable in your IDE | Registration logic is invisible at runtime |
+| **Incremental builds** | Only re-runs when relevant source changes | Always runs on every startup |
+| **Flexibility** | Attribute-driven, compile-time constraints | Full runtime reflection available |
+
+If your project does not target Native AOT and startup time is not a concern, either approach works. ServiceScan is the better choice when you need AOT compatibility, want to eliminate startup overhead, or prefer to have the registration logic visible and auditable as generated source code.

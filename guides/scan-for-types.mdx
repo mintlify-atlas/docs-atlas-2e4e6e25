@@ -1,0 +1,243 @@
+---
+title: "Custom type scanning with the ScanForTypes attribute"
+description: "Use ScanForTypes for custom per-type handlers, collection returns, and inline HandlerTemplate expressions when standard service registration isn't enough."
+---
+
+`[ScanForTypes]` extends the code generation model beyond dependency injection. Instead of emitting `AddScoped`/`AddTransient` calls, it calls a method you define for each matched type — or returns the matched types as a collection. Use it whenever you need to do something non-trivial with each found type at compile time.
+
+## When to use ScanForTypes vs GenerateServiceRegistrations
+
+| Scenario | Use |
+|---|---|
+| Register services with DI lifetimes | `GenerateServiceRegistrations` |
+| Call a custom method per found type | `ScanForTypes` |
+| Return a collection of matched types | `ScanForTypes` |
+| Map types to custom result objects | `ScanForTypes` |
+| Inline expression per type (template) | `ScanForTypes` with `HandlerTemplate` |
+
+`ScanForTypes` supports the same filtering properties as `GenerateServiceRegistrations` (`AssignableTo`, `TypeNameFilter`, `AttributeFilter`, etc.) but does not have `Lifetime`, `AsImplementedInterfaces`, `AsSelf`, or `KeySelector`.
+
+## The Handler property
+
+### Generic method in the containing type
+
+Point `Handler` at the name of a generic method in the same partial class. The generator calls it once per discovered type, substituting the concrete type as the generic argument.
+
+<CodeGroup>
+```csharp Minimal API endpoint discovery
+public interface IEndpoint
+{
+    abstract static void MapEndpoint(IEndpointRouteBuilder endpoints);
+}
+
+public class HelloWorldEndpoint : IEndpoint
+{
+    public static void MapEndpoint(IEndpointRouteBuilder endpoints)
+        => endpoints.MapGet("/", () => "Hello World!");
+}
+
+public static partial class ServiceCollectionExtensions
+{
+    [ScanForTypes(AssignableTo = typeof(IEndpoint), Handler = nameof(IEndpoint.MapEndpoint))]
+    public static partial IEndpointRouteBuilder MapEndpoints(this IEndpointRouteBuilder endpoints);
+}
+```
+
+```csharp Options registration with custom attribute
+[AttributeUsage(AttributeTargets.Class)]
+public class OptionAttribute(string? section = null) : Attribute
+{
+    public string? Section { get; } = section;
+}
+
+[Option]
+public record RootSection { }
+
+[Option("SectionOption")]
+public record SectionOption { }
+
+public static partial class ServiceCollectionExtensions
+{
+    [ScanForTypes(AttributeFilter = typeof(OptionAttribute), Handler = nameof(AddOption))]
+    public static partial IServiceCollection AddOptions(
+        this IServiceCollection services,
+        IConfiguration configuration);
+
+    private static void AddOption<T>(
+        IServiceCollection services,
+        IConfiguration configuration) where T : class
+    {
+        var key = typeof(T).GetCustomAttribute<OptionAttribute>()?.Section;
+        var section = key is null ? configuration : configuration.GetSection(key);
+        services.Configure<T>(section);
+    }
+}
+```
+</CodeGroup>
+
+### Static method in each found type
+
+If the method name does not match any method in the containing type, the generator looks for a static method with that name on each discovered type and calls it directly.
+
+```csharp
+public class MyService1 : IService
+{
+    public static void Register(IServiceCollection services)
+        => services.AddSingleton<IService, MyService1>();
+}
+
+public class MyService2 : IService
+{
+    public static void Register(IServiceCollection services)
+        => services.AddSingleton<IService, MyService2>();
+}
+
+public static partial class ServiceCollectionExtensions
+{
+    [ScanForTypes(AssignableTo = typeof(IService), Handler = "Register")]
+    public static partial void RegisterAll(IServiceCollection services);
+}
+```
+
+Generated output:
+
+```csharp
+public static partial void RegisterAll(IServiceCollection services)
+{
+    MyService1.Register(services);
+    MyService2.Register(services);
+}
+```
+
+### Generic constraints filter types automatically
+
+When the handler method carries generic constraints, the generator automatically excludes types that do not satisfy them. No extra filter properties are needed:
+
+```csharp
+// Only types with a public parameterless constructor are included
+private static void HandleType<T>() where T : IService, new() { ... }
+```
+
+This works for `class`, `struct`, `new()`, and interface constraints — including nested constraints when the handler takes multiple type parameters (such as `where T : IEntityTypeConfiguration<TEntity>`).
+
+```csharp
+public static partial class ModelBuilderExtensions
+{
+    [ScanForTypes(
+        AssignableTo = typeof(IEntityTypeConfiguration<>),
+        Handler = nameof(ApplyConfiguration))]
+    public static partial ModelBuilder ApplyEntityConfigurations(this ModelBuilder modelBuilder);
+
+    private static void ApplyConfiguration<T, TEntity>(ModelBuilder modelBuilder)
+        where T : IEntityTypeConfiguration<TEntity>, new()
+        where TEntity : class
+    {
+        modelBuilder.ApplyConfiguration(new T());
+    }
+}
+```
+
+## Collection return — omitting Handler
+
+When `Handler` is omitted and the method returns `Type[]` or `IEnumerable<Type>`, the generator returns an array literal containing `typeof(T)` for each discovered type.
+
+```csharp
+public static partial class TypeDiscovery
+{
+    [ScanForTypes(AssignableTo = typeof(IService))]
+    public static partial Type[] GetAllServiceTypes();
+}
+```
+
+Generated output:
+
+```csharp
+public static partial Type[] GetAllServiceTypes()
+{
+    return [
+        typeof(MyService1),
+        typeof(MyService2)
+    ];
+}
+```
+
+`IEnumerable<Type>` is also supported and produces the same array literal.
+
+## Mapping to a custom result type
+
+When the return type is `TResponse[]` or `IEnumerable<TResponse>` and a `Handler` mapping method is provided, the generator builds the array by calling the handler once per type:
+
+```csharp
+public static partial class TypeDiscovery
+{
+    [ScanForTypes(AssignableTo = typeof(IService), Handler = nameof(Describe))]
+    public static partial ServiceDescriptor[] GetServiceDescriptors();
+
+    private static ServiceDescriptor Describe<T>() where T : IService
+        => ServiceDescriptor.Transient(typeof(IService), typeof(T));
+}
+```
+
+Generated output:
+
+```csharp
+public static partial ServiceDescriptor[] GetServiceDescriptors()
+{
+    return [
+        Describe<MyService1>(),
+        Describe<MyService2>()
+    ];
+}
+```
+
+## The HandlerTemplate property
+
+`HandlerTemplate` lets you write an inline expression that is expanded once per matched type without needing a named handler method. Use `T` as the placeholder — it is replaced with the fully-qualified name of each matched type at code-generation time.
+
+<CodeGroup>
+```csharp Collection return — template is the element expression
+public static partial class Factory
+{
+    [ScanForTypes(
+        AssignableTo = typeof(IPlugin),
+        HandlerTemplate = "new T(options)")]
+    public static partial IPlugin[] CreatePlugins(PluginOptions options);
+}
+```
+
+```csharp Void method — template becomes a statement
+public static partial class PluginLoader
+{
+    [ScanForTypes(
+        AssignableTo = typeof(IPlugin),
+        HandlerTemplate = "registry.Add(new T(options))")]
+    public static partial void RegisterPlugins(PluginRegistry registry, PluginOptions options);
+}
+```
+
+```csharp Static method call with multiple arguments
+public static partial class PipelineBuilder
+{
+    [ScanForTypes(
+        AssignableTo = typeof(IPipelineStep),
+        HandlerTemplate = "T.Create(context, logger)")]
+    public static partial IPipelineStep[] BuildSteps(PipelineContext context, ILogger logger);
+}
+```
+
+```csharp Descriptor objects with typeof(T)
+public static partial class HandlerRegistry
+{
+    [ScanForTypes(
+        AssignableTo = typeof(ICommandHandler),
+        HandlerTemplate = "new HandlerDescriptor(typeof(T), category)")]
+    public static partial HandlerDescriptor[] GetDescriptors(string category);
+}
+```
+</CodeGroup>
+
+For **collection-returning** methods the template expression is used as the element in the returned array. For **void** methods the template becomes a statement — a semicolon is appended automatically if the template does not already end with one.
+
+<Note>
+  `HandlerTemplate` and `Handler` are mutually exclusive. Specifying both on the same attribute causes a compile-time diagnostic.
+</Note>

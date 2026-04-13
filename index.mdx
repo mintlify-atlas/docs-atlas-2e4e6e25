@@ -1,97 +1,103 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "ServiceScan.SourceGenerator: AOT-compatible DI registration"
+description: "ServiceScan.SourceGenerator generates DI registrations at compile time — no runtime reflection, zero startup overhead, fully AOT-compatible."
 ---
 
-## Setting up
+ServiceScan.SourceGenerator is a C# Roslyn source generator that replaces runtime assembly scanning for dependency injection. Instead of scanning assemblies at startup, it generates the service registration code at compile time, making your application AOT-compatible and eliminating the startup overhead associated with reflection-based scanning tools like Scrutor.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install the package and register your first services in under 5 minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Registering services" icon="layer-group" href="/guides/registering-services">
+    Learn how to use GenerateServiceRegistrations to auto-register types.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Filtering types" icon="filter" href="/guides/filtering-types">
+    Filter by interface, name pattern, attribute, or assembly.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="book" href="/reference/generate-service-registrations">
+    Full reference for all attribute parameters and diagnostic codes.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why ServiceScan?
 
-Everything you need to create world-class documentation.
+Traditional assembly-scanning libraries like Scrutor reflect over your assemblies at application startup. This has two drawbacks: it adds startup latency, and it's incompatible with Native AOT compilation. ServiceScan solves both problems by doing the scanning work during the build.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="AOT compatible" icon="microchip">
+    Generated code uses no reflection, making it safe for .NET Native AOT publishing.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Zero startup cost" icon="bolt">
+    All scanning happens at compile time — your app starts with statically-generated registration code.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Flexible filtering" icon="sliders">
+    Filter types by assignability, name pattern, custom attribute, or any combination.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Custom handlers" icon="wand-magic-sparkles">
+    Use ScanForTypes to run custom logic for each discovered type at generation time.
   </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## How it works
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install the NuGet package">
+    Add `ServiceScan.SourceGenerator` to your project. It's a build-time-only dependency — no runtime assembly is added.
+
+    ```bash
+    dotnet add package ServiceScan.SourceGenerator
+    ```
+  </Step>
+  <Step title="Declare a partial method">
+    Create a `partial` method that takes an `IServiceCollection` parameter and decorate it with `[GenerateServiceRegistrations]`.
+
+    ```csharp
+    public static partial class ServiceCollectionExtensions
+    {
+        [GenerateServiceRegistrations(AssignableTo = typeof(IMyService), Lifetime = ServiceLifetime.Scoped)]
+        public static partial IServiceCollection AddMyServices(this IServiceCollection services);
+    }
+    ```
+  </Step>
+  <Step title="The generator writes the implementation">
+    At build time, the source generator discovers all types implementing `IMyService` and emits the implementation:
+
+    ```csharp
+    public static partial IServiceCollection AddMyServices(this IServiceCollection services)
+    {
+        return services
+            .AddScoped<IMyService, ServiceA>()
+            .AddScoped<IMyService, ServiceB>();
+    }
+    ```
+  </Step>
+  <Step title="Call the method in your startup code">
+    ```csharp
+    builder.Services.AddMyServices();
+    ```
+  </Step>
+</Steps>
+
+## Explore the docs
+
+<CardGroup cols={3}>
+  <Card title="Keyed services" icon="key" href="/guides/keyed-services">
+    Register services with string or type-based keys.
+  </Card>
+  <Card title="Multi-assembly scanning" icon="database" href="/guides/multi-assembly">
+    Scan types across multiple assemblies using wildcards.
+  </Card>
+  <Card title="ScanForTypes" icon="magnifying-glass" href="/guides/scan-for-types">
+    Invoke custom handlers or build collections from matched types.
+  </Card>
+  <Card title="FluentValidation" icon="check-double" href="/examples/fluentvalidation">
+    Register all validators with one attribute declaration.
+  </Card>
+  <Card title="MediatR handlers" icon="arrows-split-up-and-left" href="/examples/mediatr">
+    Auto-discover and register all MediatR request handlers.
+  </Card>
+  <Card title="Diagnostics" icon="triangle-exclamation" href="/reference/diagnostics">
+    Understand compiler errors and warnings emitted by the generator.
+  </Card>
+</CardGroup>

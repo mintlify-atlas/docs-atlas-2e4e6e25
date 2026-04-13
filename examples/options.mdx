@@ -1,0 +1,92 @@
+---
+title: "Auto-register typed options using a custom scan attribute"
+description: "Use ScanForTypes with AttributeFilter and a custom Handler to bind IOptions<T> classes to configuration sections, driven by a per-class attribute."
+---
+
+The standard `services.Configure<T>(configuration.GetSection("SectionName"))` pattern works well for a handful of options classes, but the registration list grows with your application. By defining a custom `[Option]` attribute and a `ScanForTypes` handler that reads the attribute, you can drive all options registrations from the class declarations themselves — no central list to maintain.
+
+## Full example
+
+### Define the attribute
+
+Create an `OptionAttribute` that accepts an optional configuration section key. When no section is specified, the entire configuration root is bound:
+
+```csharp
+using System;
+
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+public class OptionAttribute(string? section = null) : Attribute
+{
+    public string? Section { get; } = section;
+}
+```
+
+### Mark your options classes
+
+Annotate each options record or class with `[Option]`, passing the section name when the class maps to a subsection:
+
+```csharp
+[Option]
+public record RootSection { }
+
+[Option("SectionOption")]
+public record SectionOption { }
+```
+
+### Declare the registration method
+
+Add a partial method that scans for types with `[Option]` and invokes a private `AddOption<T>` handler for each one. The handler reads the section key from the attribute instance and calls `services.Configure<T>`:
+
+```csharp
+using System.Reflection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using ServiceScan.SourceGenerator;
+
+public static partial class ServiceCollectionExtensions
+{
+    [ScanForTypes(
+        AttributeFilter = typeof(OptionAttribute),
+        Handler = nameof(AddOption))]
+    public static partial IServiceCollection AddOptions(
+        this IServiceCollection services,
+        IConfiguration configuration);
+
+    private static void AddOption<T>(
+        IServiceCollection services,
+        IConfiguration configuration) where T : class
+    {
+        var sectionKey = typeof(T).GetCustomAttribute<OptionAttribute>()?.Section;
+        var section = sectionKey is null
+            ? configuration
+            : configuration.GetSection(sectionKey);
+        services.Configure<T>(section);
+    }
+}
+```
+
+<Info>
+  The `AddOption<T>` handler uses `typeof(T).GetCustomAttribute<OptionAttribute>()` at runtime, not at compile time. The attribute metadata is preserved by the runtime and does not require AOT-unsafe reflection — `GetCustomAttribute` on a known concrete type resolves correctly under Native AOT when the attribute type is visible.
+</Info>
+
+## Setup
+
+<Steps>
+  <Step title="Add the attribute, options classes, and registration method">
+    Place the three pieces above — `OptionAttribute`, the options records, and `ServiceCollectionExtensions` — anywhere in your project. ServiceScan scans the entire assembly by default.
+  </Step>
+
+  <Step title="Call it in startup">
+    Pass the `IConfiguration` instance to the generated extension method:
+
+    ```csharp
+    builder.Services.AddOptions(builder.Configuration);
+    ```
+
+    For `RootSection`, the entire configuration root is bound. For `SectionOption`, only the `"SectionOption"` section is bound. Adding a new options class annotated with `[Option]` automatically includes it in the next build.
+  </Step>
+</Steps>
+
+## How it works
+
+`[ScanForTypes]` with `AttributeFilter = typeof(OptionAttribute)` finds every class in the assembly that carries `[Option]`. For each match it calls `AddOption<T>(services, configuration)`, forwarding all parameters from the enclosing method. The handler runs at application startup and performs the actual `services.Configure<T>` call, which is a standard non-reflective DI registration.

@@ -1,0 +1,103 @@
+---
+title: "Scan types across multiple assemblies at compile time"
+description: "Extend type scanning beyond the current assembly using FromAssemblyOf to target a specific assembly, or AssemblyNameFilter to match assemblies by name pattern."
+---
+
+By default, ServiceScan scans the assembly that contains the partial method carrying the attribute. For solutions with multiple projects you can extend the scan to other assemblies using `FromAssemblyOf` or `AssemblyNameFilter`.
+
+## Default behavior
+
+When neither `FromAssemblyOf` nor `AssemblyNameFilter` is set, the scan is limited to the assembly containing the attributed method:
+
+```csharp
+// Scans only the assembly where this method lives
+[GenerateServiceRegistrations(AssignableTo = typeof(IService), Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+## FromAssemblyOf — scan a specific assembly
+
+Set `FromAssemblyOf` to any type whose assembly you want to scan. The generator uses that type solely as an assembly anchor — the type itself is not treated specially.
+
+```csharp
+// Scans the assembly that contains External.IExternalService
+[GenerateServiceRegistrations(
+    FromAssemblyOf = typeof(External.IExternalService),
+    AssignableTo = typeof(External.IExternalService),
+    Lifetime = ServiceLifetime.Transient)]
+public static partial IServiceCollection AddExternalServices(this IServiceCollection services);
+```
+
+This is useful when your application assembly references a library assembly and you want to register types from that library.
+
+## AssemblyNameFilter — scan by name pattern
+
+`AssemblyNameFilter` scans all referenced assemblies whose name matches the given pattern. Wildcards (`*`) and comma-separated patterns are supported.
+
+```csharp
+// Scans all referenced assemblies whose name starts with "MyProduct."
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(Core.IService),
+    AssemblyNameFilter = "MyProduct.*",
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddAllModuleServices(this IServiceCollection services);
+```
+
+Given three assemblies — `MyProduct.Core`, `MyProduct.Module1`, and `MyProduct.Module2` — the filter matches all three and the generator produces:
+
+```csharp
+return services
+    .AddScoped<Core.IService, Module1.MyService1>()
+    .AddScoped<Core.IService, Module2.MyService2>();
+```
+
+### Multiple patterns
+
+Separate patterns with a comma to match different naming conventions in the same scan:
+
+```csharp
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(IService),
+    AssemblyNameFilter = "MyProduct.Core,MyProduct.Services.*",
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+<Warning>
+  `AssemblyNameFilter` causes the generator to inspect every referenced assembly whose name matches the filter at every incremental build step. A broad pattern such as `*` will include all referenced assemblies — including framework assemblies — and can significantly slow down both build times and IDE background compilation. Keep the filter as narrow as possible and prefer explicit assembly names or tight prefixes like `MyCompany.MyProduct.*`.
+</Warning>
+
+## FromAssemblyOf and AssemblyNameFilter are mutually exclusive
+
+You cannot set both properties on the same attribute. Use `FromAssemblyOf` when you want to target one specific assembly, and `AssemblyNameFilter` when you need to match a group of assemblies by naming convention.
+
+## Practical example — modular solution
+
+A typical modular solution might have the following structure:
+
+```
+MyApp.Core        — defines interfaces
+MyApp.Orders      — implements order services
+MyApp.Users       — implements user services
+MyApp.Host        — composition root
+```
+
+In `MyApp.Host`, register services from all module assemblies in one call:
+
+```csharp
+// MyApp.Host/ServiceCollectionExtensions.cs
+public static partial class ServiceCollectionExtensions
+{
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IService),
+        AssemblyNameFilter = "MyApp.*",
+        Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddModuleServices(this IServiceCollection services);
+}
+```
+
+The generator resolves all referenced assemblies matching `MyApp.*` at compile time and emits the full registration list — no runtime reflection, no startup overhead.
+
+<Note>
+  Both `FromAssemblyOf` and `AssemblyNameFilter` work identically on `ScanForTypes` and `GenerateServiceRegistrations`.
+</Note>

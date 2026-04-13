@@ -1,0 +1,236 @@
+---
+title: "ServiceScan compiler diagnostics — DI0001 to DI0016"
+description: "Reference for all diagnostic codes (DI0001–DI0016) emitted by the ServiceScan source generator, with causes and remediation steps."
+---
+
+The ServiceScan source generator emits compiler diagnostics directly into the build output. Errors prevent code generation for the affected method; warnings indicate potential misconfiguration that still allows generation to proceed. All diagnostics appear in Visual Studio, Rider, and the `dotnet build` output with the code, severity, and location of the offending attribute or method.
+
+## Errors
+
+<AccordionGroup>
+  <Accordion title="DI0001 — Method is not partial">
+    **Severity:** Error
+
+    **Message:** Method with GenerateServiceRegistrations attribute must have partial modifier.
+
+    **Cause:** The attributed method is missing the `partial` keyword. The source generator must be able to provide the method body as a separate generated file, which requires the method to be declared `partial`.
+
+    **Fix:** Add the `partial` modifier to the method declaration.
+
+    ```csharp
+    // Before (causes DI0001)
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static IServiceCollection AddServices(this IServiceCollection services);
+
+    // After
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+    ```
+  </Accordion>
+
+  <Accordion title="DI0002 — Wrong return type">
+    **Severity:** Error
+
+    **Message:** Method with GenerateServiceRegistrations attribute must return void or IServiceCollection.
+
+    **Cause:** The method's return type is not `void` or `IServiceCollection`. The generator only knows how to produce implementations for these two shapes.
+
+    **Fix:** Change the return type to `void` or `IServiceCollection`.
+
+    ```csharp
+    // Before (causes DI0002)
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static partial bool AddServices(this IServiceCollection services);
+
+    // After
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+    ```
+  </Accordion>
+
+  <Accordion title="DI0003 — Wrong method parameters">
+    **Severity:** Error
+
+    **Message:** Method with GenerateServiceRegistrations attribute must have a single IServiceCollection parameter.
+
+    **Cause:** The method does not have exactly one `IServiceCollection` parameter. For extension methods the `IServiceCollection` must be the first (`this`) parameter.
+
+    **Fix:** Ensure the method has a single `IServiceCollection` parameter (or `this IServiceCollection` for extension methods) and no other parameters.
+
+    ```csharp
+    // Before (causes DI0003)
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static partial IServiceCollection AddServices(
+        this IServiceCollection services, string environment);
+
+    // After
+    [GenerateServiceRegistrations(AssignableTo = typeof(IService))]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+    ```
+  </Accordion>
+
+  <Accordion title="DI0004 — Missing search criteria">
+    **Severity:** Error
+
+    **Message:** GenerateServiceRegistrations must have at least one search criteria.
+
+    **Cause:** The attribute has none of `AssignableTo`, `TypeNameFilter`, or `AttributeFilter` set. Without at least one inclusion filter the generator cannot determine which types to register.
+
+    **Fix:** Specify at least one of `AssignableTo`, `TypeNameFilter`, or `AttributeFilter`.
+
+    ```csharp
+    // Before (causes DI0004)
+    [GenerateServiceRegistrations(Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+
+    // After
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IService),
+        Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddServices(this IServiceCollection services);
+    ```
+  </Accordion>
+
+  <Accordion title="DI0007 — Provided KeySelector method has incorrect signature">
+    **Severity:** Error
+
+    **Message:** KeySelector should have non-void return type, and either be generic with no parameters, or non-generic with a single Type parameter.
+
+    **Cause:** The method referenced by `KeySelector` does not conform to the expected signature. A valid key-selector method must return a non-void type (typically `string`) and be either:
+    - A generic method with no parameters, or
+    - A non-generic method with a single `Type` parameter.
+
+    **Fix:** Correct the key-selector method signature to match one of the two accepted forms.
+
+    ```csharp
+    // Generic form (type parameter is bound to each discovered type)
+    private static string GetKey<T>() => typeof(T).Name;
+
+    // Non-generic form (Type parameter receives each discovered type)
+    private static string GetKey(Type type) => type.Name;
+    ```
+  </Accordion>
+
+  <Accordion title="DI0008 — Can't mix regular and custom handler registrations">
+    **Severity:** Error
+
+    **Message:** It's not allowed to mix GenerateServiceRegistrations attributes with and without CustomHandler on the same method.
+
+    **Cause:** The same method has multiple `GenerateServiceRegistrations` attributes where some specify `CustomHandler` and others do not. These two modes produce incompatible generated code.
+
+    **Fix:** Either remove `CustomHandler` from all attributes on the method, or migrate the non-custom-handler attributes to separate methods. Prefer migrating to `ScanForTypes` instead of `CustomHandler`.
+  </Accordion>
+
+  <Accordion title="DI0009 — Wrong return type for CustomHandler">
+    **Severity:** Error
+
+    **Message:** Method with CustomHandler must return void or the type of its first parameter.
+
+    **Cause:** A method using the obsolete `CustomHandler` property has a return type that is neither `void` nor the type of its first parameter.
+
+    **Fix:** Change the return type to `void` or to match the type of the first parameter. Consider migrating from `CustomHandler` to `ScanForTypes`.
+  </Accordion>
+
+  <Accordion title="DI0011 — CustomHandler method has incorrect signature">
+    **Severity:** Error
+
+    **Message:** Provided CustomHandler method has incorrect signature. CustomHandler method must be generic, and must have the same parameters as the method with the attribute.
+
+    **Cause:** The method referenced by `CustomHandler` is either not generic or has a parameter list that does not match the attributed method's parameter list.
+
+    **Fix:** Make the custom handler method generic and give it the same parameters as the attributed method. Consider migrating from `CustomHandler` to `ScanForTypes`.
+  </Accordion>
+
+  <Accordion title="DI0012 — Only one assembly selection criteria allowed">
+    **Severity:** Error
+
+    **Message:** It is not allowed to use both FromAssemblyOf and AssemblyNameFilter in the same attribute.
+
+    **Cause:** A single attribute instance specifies both `FromAssemblyOf` and `AssemblyNameFilter`. These two properties are mutually exclusive.
+
+    **Fix:** Remove one of the two properties. Use `FromAssemblyOf` to target a single known assembly, or `AssemblyNameFilter` to match multiple assemblies by name pattern.
+
+    ```csharp
+    // Before (causes DI0012)
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(Startup),
+        AssemblyNameFilter = "My.Product.*",
+        AssignableTo = typeof(IService))]
+
+    // After — choose one
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(Startup),
+        AssignableTo = typeof(IService))]
+    ```
+  </Accordion>
+
+  <Accordion title="DI0013 — Missing Handler">
+    **Severity:** Error
+
+    **Message:** ScanForTypesAttribute must have Handler specified.
+
+    **Cause:** A `ScanForTypes` attribute does not specify `Handler`, and the method does not return `Type[]` or `IEnumerable<Type>`. For non-collection return types, the generator has no way to produce output without a handler.
+
+    **Fix:** Either add a `Handler` value pointing to a method, add a `HandlerTemplate`, or change the method return type to `Type[]` or `IEnumerable<Type>`.
+  </Accordion>
+
+  <Accordion title="DI0014 — Cannot mix GenerateServiceRegistrationsAttribute and ScanForTypesAttribute">
+    **Severity:** Error
+
+    **Message:** It is not allowed to use both GenerateServiceRegistrationsAttribute and ScanForTypesAttribute on the same method.
+
+    **Cause:** A method has both a `GenerateServiceRegistrations` attribute and a `ScanForTypes` attribute. These two attributes generate fundamentally different method bodies and cannot coexist.
+
+    **Fix:** Split the functionality across two separate methods — one for DI registrations and one for custom type scanning.
+  </Accordion>
+
+  <Accordion title="DI0015 — Handler return type does not match collection element type">
+    **Severity:** Error
+
+    **Message:** Handler return type must match the element type of the collection return type.
+
+    **Cause:** The method returns `TResponse[]` or `IEnumerable<TResponse>`, but the `Handler` method returns a type other than `TResponse`. The generator cannot build the collection without a matching element type.
+
+    **Fix:** Ensure the handler method's return type matches the element type of the collection.
+
+    ```csharp
+    // Method returns ServiceDescriptor[]
+    [ScanForTypes(AssignableTo = typeof(IService), Handler = nameof(Describe))]
+    public static partial ServiceDescriptor[] GetDescriptors();
+
+    // Handler must return ServiceDescriptor
+    private static ServiceDescriptor Describe<T>() where T : IService
+        => ServiceDescriptor.Transient(typeof(IService), typeof(T));
+    ```
+  </Accordion>
+
+  <Accordion title="DI0016 — Cannot use both Handler and HandlerTemplate">
+    **Severity:** Error
+
+    **Message:** It is not allowed to use both Handler and HandlerTemplate in the same attribute.
+
+    **Cause:** A single `ScanForTypes` attribute specifies both `Handler` and `HandlerTemplate`. These two properties represent different code-generation strategies and cannot be used together.
+
+    **Fix:** Remove one of the two properties. Use `Handler` to point to a named method, or use `HandlerTemplate` to provide an inline expression template.
+  </Accordion>
+</AccordionGroup>
+
+## Warnings
+
+<AccordionGroup>
+  <Accordion title="DI0005 — No matching types found">
+    **Severity:** Warning
+
+    **Message:** There are no types matching attribute's search criteria.
+
+    **Cause:** The source generator ran successfully but found zero types that satisfy all of the attribute's inclusion and exclusion filters at the current point in the build. The method implementation is still generated but produces no registrations or calls.
+
+    **When to investigate:** This warning is expected in early development when the implementations do not yet exist. It becomes actionable when you expect types to be matched — common causes include:
+    - A typo in `TypeNameFilter` or `AssemblyNameFilter`
+    - `AssignableTo` pointing to a type that nothing currently implements
+    - `AttributeFilter` or `ExcludeByAttribute` accidentally excluding all candidates
+    - `FromAssemblyOf` pointing to the wrong assembly
+
+    **Fix:** Review the filter combination against the types in the target assembly. Narrow or broaden the filters as needed.
+  </Accordion>
+</AccordionGroup>

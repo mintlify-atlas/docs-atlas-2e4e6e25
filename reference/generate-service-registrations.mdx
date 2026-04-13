@@ -1,0 +1,160 @@
+---
+title: "GenerateServiceRegistrations attribute — full reference"
+description: "Full parameter reference for the [GenerateServiceRegistrations] attribute used to declare service registration extension methods at compile time."
+---
+
+`GenerateServiceRegistrations` is the primary attribute in ServiceScan. Apply it to a `partial` method to instruct the source generator to emit an implementation that registers matching types into an `IServiceCollection`. Multiple attributes on the same method are allowed and their registrations stack.
+
+## Method requirements
+
+The method bearing this attribute must satisfy all of the following constraints:
+
+- Declared with the `partial` modifier
+- Returns `void` or `IServiceCollection`
+- Accepts a single `IServiceCollection` parameter (or, for extension methods, accepts it as the first `this` parameter)
+- Defined inside a `partial` class
+
+## Parameters
+
+<ParamField path="AssignableTo" type="Type?">
+  Sets the type that registered types must be assignable to. Unless `AsImplementedInterfaces` or `AsSelf` is set, this type is also used as the DI service type for each registration.
+
+  Supports open generics — pass an unbound generic type such as `typeof(IValidator<>)` to match all closed constructions.
+
+  **Example:** `AssignableTo = typeof(IRepository<>)`
+</ParamField>
+
+<ParamField path="Lifetime" type="ServiceLifetime" default="Transient">
+  The DI lifetime applied to every registration produced by this attribute. Accepts `ServiceLifetime.Singleton`, `ServiceLifetime.Scoped`, or `ServiceLifetime.Transient`.
+
+  **Example:** `Lifetime = ServiceLifetime.Scoped`
+</ParamField>
+
+<ParamField path="AsImplementedInterfaces" type="bool" default="false">
+  When `true`, each discovered type is registered once for every interface it implements, using those interfaces as service types rather than the concrete type.
+
+  Can be combined with `AsSelf`. When both are set, interface registrations are forwarded to the concrete type's "self" registration (a single concrete instance is shared across all interface keys).
+</ParamField>
+
+<ParamField path="AsSelf" type="bool" default="false">
+  When `true`, each discovered type is registered under its own concrete type as the service type.
+
+  Combine with `AsImplementedInterfaces` to produce both interface-keyed and concrete-keyed registrations that resolve the same instance.
+</ParamField>
+
+<ParamField path="FromAssemblyOf" type="Type?">
+  Scan the assembly that contains the specified type. If neither `FromAssemblyOf` nor `AssemblyNameFilter` is provided, the assembly containing the attributed method is scanned.
+
+  Mutually exclusive with `AssemblyNameFilter` — setting both on the same attribute raises [DI0012](/reference/diagnostics).
+
+  **Example:** `FromAssemblyOf = typeof(Startup)`
+</ParamField>
+
+<ParamField path="AssemblyNameFilter" type="string?">
+  Scan all loaded assemblies whose name matches this pattern. Supports `*` wildcards and comma-separated patterns for matching multiple assemblies.
+
+  Mutually exclusive with `FromAssemblyOf` — setting both on the same attribute raises [DI0012](/reference/diagnostics).
+
+  <Warning>Keep the filter narrow. Scanning many assemblies increases build times and degrades editor performance.</Warning>
+
+  **Examples:** `"My.Product.*"`, `"App.Services.*,App.Repositories.*"`
+</ParamField>
+
+<ParamField path="TypeNameFilter" type="string?">
+  Filter scanned types by their fully-qualified name. Supports `*` wildcards and comma-separated patterns.
+
+  **Examples:** `"*.Services.*"`, `"*Service,*Repository"`
+</ParamField>
+
+<ParamField path="AttributeFilter" type="Type?">
+  Only include types that are decorated with the specified attribute type.
+
+  **Example:** `AttributeFilter = typeof(RegisterAttribute)`
+</ParamField>
+
+<ParamField path="ExcludeAssignableTo" type="Type?">
+  Exclude types that are assignable to the specified type. Applied after the inclusion filters.
+
+  **Example:** `ExcludeAssignableTo = typeof(IDisposable)`
+</ParamField>
+
+<ParamField path="ExcludeByTypeName" type="string?">
+  Exclude types whose fully-qualified name matches this pattern. Supports `*` wildcards and comma-separated patterns. Applied after the inclusion filters.
+
+  **Example:** `"*Abstract*,*Base*"`
+</ParamField>
+
+<ParamField path="ExcludeByAttribute" type="Type?">
+  Exclude types that are decorated with the specified attribute type.
+
+  **Example:** `ExcludeByAttribute = typeof(ExcludeFromScanAttribute)`
+</ParamField>
+
+<ParamField path="KeySelector" type="string?">
+  Register discovered types as [keyed services](https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection#keyed-services). Point this property to one of:
+
+  - A **generic static method** in the containing type that returns `string` and has no parameters (the type parameter is bound to each discovered type).
+  - A **non-generic static method** in the containing type that returns `string` and accepts a single `Type` parameter.
+  - A **constant field or static property** on each implementation type that returns `string`.
+
+  The method must have a non-void return type; an incorrect signature raises [DI0007](/reference/diagnostics).
+
+  **Example:** `KeySelector = nameof(GetServiceKey)`
+</ParamField>
+
+<ParamField path="CustomHandler" type="string?" deprecated>
+  Invokes a custom method for each discovered type instead of the standard DI registration logic. Replaced by [`ScanForTypesAttribute`](/reference/scan-for-types).
+
+  Incompatible with `Lifetime`, `AsImplementedInterfaces`, `AsSelf`, and `KeySelector`.
+</ParamField>
+
+## Usage example
+
+### Declaration
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using ServiceScan.SourceGenerator;
+
+public static partial class ServiceCollectionExtensions
+{
+    // Register all IValidator<T> implementations as singletons
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IValidator<>),
+        Lifetime = ServiceLifetime.Singleton)]
+    public static partial IServiceCollection AddValidators(
+        this IServiceCollection services);
+
+    // Stack multiple attributes on the same method
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IRequestHandler<>),
+        Lifetime = ServiceLifetime.Transient)]
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(IRequestHandler<,>),
+        Lifetime = ServiceLifetime.Transient)]
+    private static partial IServiceCollection AddMediatRHandlers(
+        this IServiceCollection services);
+}
+```
+
+### Generated output
+
+```csharp
+public static partial class ServiceCollectionExtensions
+{
+    public static partial IServiceCollection AddValidators(
+        this IServiceCollection services)
+    {
+        return services
+            .AddSingleton<IValidator<Order>, OrderValidator>()
+            .AddSingleton<IValidator<Product>, ProductValidator>();
+    }
+}
+```
+
+### Registration at startup
+
+```csharp
+// Program.cs
+builder.Services.AddValidators();
+```

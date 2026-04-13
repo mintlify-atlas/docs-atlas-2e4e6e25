@@ -1,0 +1,57 @@
+---
+title: "Auto-register MediatR request handlers with ServiceScan"
+description: "Discover and register IRequestHandler implementations at compile time using ServiceScan, replacing MediatR's runtime assembly scanning with generated code."
+---
+
+MediatR requires every `IRequestHandler` implementation to be registered in the DI container. Doing this manually is repetitive, and using MediatR's built-in assembly scanning adds a runtime reflection step. ServiceScan generates the registration calls at compile time, keeping startup fast and the code maintainable.
+
+## Setup
+
+<Steps>
+  <Step title="Declare the handler registration method">
+    MediatR ships two request handler interfaces: `IRequestHandler<TRequest>` for handlers that return no value, and `IRequestHandler<TRequest, TResponse>` for handlers that return a result. Apply two `[GenerateServiceRegistrations]` attributes to the same private partial method to cover both:
+
+    ```csharp
+    using MediatR;
+    using Microsoft.Extensions.DependencyInjection;
+    using ServiceScan.SourceGenerator;
+
+    public static partial class ServiceCollectionExtensions
+    {
+        [GenerateServiceRegistrations(
+            AssignableTo = typeof(IRequestHandler<>),
+            Lifetime = ServiceLifetime.Transient)]
+        [GenerateServiceRegistrations(
+            AssignableTo = typeof(IRequestHandler<,>),
+            Lifetime = ServiceLifetime.Transient)]
+        private static partial IServiceCollection AddMediatRHandlers(
+            this IServiceCollection services);
+    }
+    ```
+  </Step>
+
+  <Step title="Wire up the public registration method">
+    Add a public `AddMediatR` extension method that registers the `IMediator` implementation and delegates handler discovery to the generated method:
+
+    ```csharp
+    public static IServiceCollection AddMediatR(this IServiceCollection services)
+    {
+        return services
+            .AddTransient<IMediator, Mediator>()
+            .AddMediatRHandlers();
+    }
+    ```
+  </Step>
+
+  <Step title="Call it in startup">
+    Invoke `AddMediatR` from your `Program.cs`:
+
+    ```csharp
+    builder.Services.AddMediatR();
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  This example only covers request handlers. Depending on your application you may also need to register `IPipelineBehavior<,>` implementations for pipeline behaviors, `INotificationHandler<>` for notification handlers, and `IStreamRequestHandler<,>` for streaming requests. Add additional `[GenerateServiceRegistrations]` attributes to cover each interface your project uses.
+</Tip>

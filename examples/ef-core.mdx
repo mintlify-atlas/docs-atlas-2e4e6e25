@@ -1,0 +1,97 @@
+---
+title: "Apply EF Core entity configurations automatically"
+description: "Use ScanForTypes to discover every IEntityTypeConfiguration<T> implementation and apply it to ModelBuilder without a manual list of ApplyConfiguration calls."
+---
+
+Entity Framework Core recommends splitting entity configuration into separate `IEntityTypeConfiguration<TEntity>` classes rather than putting everything in `OnModelCreating`. However, you still need to call `modelBuilder.ApplyConfiguration(new MyConfig())` for each configuration class, which becomes error-prone as the number of entities grows. ServiceScan generates those calls at compile time, keeping `OnModelCreating` clean regardless of how many entities you have.
+
+## Setup
+
+<Steps>
+  <Step title="Create your configuration classes">
+    Implement `IEntityTypeConfiguration<TEntity>` for each entity as you normally would:
+
+    ```csharp
+    public class UserConfiguration : IEntityTypeConfiguration<User>
+    {
+        public void Configure(EntityTypeBuilder<User> builder)
+        {
+            builder.HasKey(u => u.Id);
+            builder.Property(u => u.Name).IsRequired().HasMaxLength(200);
+        }
+    }
+
+    public class OrderConfiguration : IEntityTypeConfiguration<Order>
+    {
+        public void Configure(EntityTypeBuilder<Order> builder)
+        {
+            builder.HasKey(o => o.Id);
+            builder.HasOne<User>().WithMany().HasForeignKey(o => o.UserId);
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Declare the extension method with a custom handler">
+    Add a partial extension method on `ModelBuilder` and a private handler method. The handler's generic constraints (`where T : IEntityTypeConfiguration<TEntity>, new()`) tell ServiceScan how to resolve the open generic `IEntityTypeConfiguration<>` and also ensure only types with a parameterless constructor are included:
+
+    ```csharp
+    using Microsoft.EntityFrameworkCore;
+    using Microsoft.EntityFrameworkCore.Metadata.Builders;
+    using ServiceScan.SourceGenerator;
+
+    public static partial class ModelBuilderExtensions
+    {
+        [ScanForTypes(
+            AssignableTo = typeof(IEntityTypeConfiguration<>),
+            Handler = nameof(ApplyConfiguration))]
+        public static partial ModelBuilder ApplyEntityConfigurations(
+            this ModelBuilder modelBuilder);
+
+        private static void ApplyConfiguration<T, TEntity>(ModelBuilder modelBuilder)
+            where T : IEntityTypeConfiguration<TEntity>, new()
+            where TEntity : class
+        {
+            modelBuilder.ApplyConfiguration(new T());
+        }
+    }
+    ```
+
+    When the generator encounters `UserConfiguration : IEntityTypeConfiguration<User>`, it resolves `T = UserConfiguration` and `TEntity = User` from the interface, then emits a call to `ApplyConfiguration<UserConfiguration, User>(modelBuilder)`.
+  </Step>
+
+  <Step title="What the generator produces">
+    For the two configuration classes above, the generated implementation looks like this:
+
+    ```csharp
+    public static partial class ModelBuilderExtensions
+    {
+        public static partial ModelBuilder ApplyEntityConfigurations(
+            this ModelBuilder modelBuilder)
+        {
+            ApplyConfiguration<UserConfiguration, User>(modelBuilder);
+            ApplyConfiguration<OrderConfiguration, Order>(modelBuilder);
+            return modelBuilder;
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Call it in OnModelCreating">
+    Invoke the generated extension method from your `DbContext`:
+
+    ```csharp
+    public class AppDbContext : DbContext
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyEntityConfigurations();
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+## How generic constraint resolution works
+
+The handler method has two type parameters: `T` (the configuration class) and `TEntity` (the entity). When ServiceScan scans a type like `UserConfiguration : IEntityTypeConfiguration<User>`, it matches the `AssignableTo = typeof(IEntityTypeConfiguration<>)` filter, then inspects the handler's constraints to determine that `T = UserConfiguration` and `TEntity = User`. The `new()` constraint on `T` additionally filters out any configuration class that lacks a public parameterless constructor, preventing a runtime `MissingMethodException`.

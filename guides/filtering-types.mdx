@@ -1,0 +1,160 @@
+---
+title: "Filtering types by name, attribute, and interface"
+description: "Narrow the set of registered types with TypeNameFilter, AttributeFilter, AssignableTo, ExcludeAssignableTo, ExcludeByTypeName, and ExcludeByAttribute."
+---
+
+Both `GenerateServiceRegistrations` and `ScanForTypes` accept a rich set of filter properties that control which types are included in the scan. All active filters are combined with AND logic — a type must satisfy every filter to be included.
+
+## TypeNameFilter — include by name pattern
+
+`TypeNameFilter` matches types by their fully-qualified name. Wildcards (`*`) are supported, and multiple patterns can be provided as a comma-separated string.
+
+```csharp
+// Include types whose name ends with "Repository"
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Repository",
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddRepositories(this IServiceCollection services);
+```
+
+```csharp
+// Include types ending with "Service" OR "Factory"
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Service,*Factory",
+    Lifetime = ServiceLifetime.Transient)]
+public static partial IServiceCollection AddServicesAndFactories(this IServiceCollection services);
+```
+
+<Tip>
+  `TypeNameFilter` matches against the **full** type name including namespace, so `MyApp.Services.*Service` is a valid and precise pattern.
+</Tip>
+
+## AttributeFilter — include by attribute presence
+
+`AttributeFilter` restricts the scan to types decorated with a specific attribute. This is useful when you want to opt types in explicitly without relying on naming conventions.
+
+```csharp
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ServiceAttribute : Attribute;
+
+[Service]
+public class OrderService { }
+
+[Service]
+public class UserService { }
+
+public class InternalHelper { } // not included
+```
+
+```csharp
+[GenerateServiceRegistrations(
+    AttributeFilter = typeof(ServiceAttribute),
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+## AssignableTo — include by base type or interface
+
+`AssignableTo` limits the scan to types that implement or inherit the specified type. The matched type is also used as the service type in the registration unless `AsImplementedInterfaces` or `AsSelf` overrides it.
+
+Open generics are fully supported — specify `typeof(IService<>)` and the generator resolves the closed form for each implementation:
+
+```csharp
+// Matches MyIntService : IService<int> and MyStringService : IService<string>
+[GenerateServiceRegistrations(AssignableTo = typeof(IService<>))]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+Concrete base classes work the same way:
+
+```csharp
+[GenerateServiceRegistrations(AssignableTo = typeof(AbstractRepository))]
+public static partial IServiceCollection AddRepositories(this IServiceCollection services);
+```
+
+## ExcludeAssignableTo — exclude by base type or interface
+
+`ExcludeAssignableTo` removes types that are assignable to the specified type from the results. It supports the same open- and closed-generic forms as `AssignableTo`.
+
+```csharp
+// Register all IService implementations, except those that are also IExcluded
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(IService),
+    ExcludeAssignableTo = typeof(IExcluded))]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+Open-generic exclusion:
+
+```csharp
+// Exclude any type that implements IDeprecated<>
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Service",
+    ExcludeAssignableTo = typeof(IDeprecated<>))]
+public static partial IServiceCollection AddActiveServices(this IServiceCollection services);
+```
+
+## ExcludeByTypeName — exclude by name pattern
+
+`ExcludeByTypeName` removes types whose fully-qualified name matches the given wildcard pattern. Comma-separated patterns are supported.
+
+```csharp
+// Register all *Service types except those with "Second" in their name
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Service",
+    ExcludeByTypeName = "*Second*")]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+## ExcludeByAttribute — exclude by attribute presence
+
+`ExcludeByAttribute` removes types that are decorated with the specified attribute. Use this to opt individual types out of an otherwise broad scan.
+
+```csharp
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ExcludeAttribute : Attribute;
+
+public class OrderService { }   // included
+
+[Exclude]
+public class LegacyService { }  // excluded
+
+public class UserService { }    // included
+```
+
+```csharp
+[GenerateServiceRegistrations(
+    TypeNameFilter = "*Service",
+    ExcludeByAttribute = typeof(ExcludeAttribute),
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+## Combining multiple filters
+
+Filters compose with AND logic. A type must pass every active filter to be registered.
+
+```csharp
+// Types that:
+//   - have [Service] attribute
+//   - AND their name ends with "Service"
+//   - AND are NOT decorated with [Exclude]
+[GenerateServiceRegistrations(
+    AttributeFilter = typeof(ServiceAttribute),
+    TypeNameFilter = "*Service",
+    ExcludeByAttribute = typeof(ExcludeAttribute),
+    Lifetime = ServiceLifetime.Scoped)]
+public static partial IServiceCollection AddServices(this IServiceCollection services);
+```
+
+```csharp
+// Types that:
+//   - implement IService
+//   - AND do NOT implement IExcluded
+//   - AND name does not contain "Legacy"
+[GenerateServiceRegistrations(
+    AssignableTo = typeof(IService),
+    ExcludeAssignableTo = typeof(IExcluded),
+    ExcludeByTypeName = "*Legacy*")]
+public static partial IServiceCollection AddModernServices(this IServiceCollection services);
+```

@@ -1,80 +1,216 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Set up ServiceScan.SourceGenerator in your project"
+description: "Install ServiceScan.SourceGenerator and produce your first compile-time service registration in a .NET project in under five minutes."
 ---
 
-## Get started in three steps
+This guide walks you through installing ServiceScan.SourceGenerator and writing your first auto-generated service registration from scratch. By the end you will have a working `IServiceCollection` extension method whose implementation is produced entirely by the source generator at build time.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Prerequisites">
+    You need:
 
-### Step 1: Set up your local environment
+    - **.NET 6 SDK or later** — ServiceScan targets `netstandard2.0` and works with any project that references `Microsoft.Extensions.DependencyInjection`.
+    - A **class library or application project** — ASP.NET Core, Worker Service, console app, or any project type that uses `IServiceCollection`.
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    No additional tooling is required. The generator runs automatically as part of `dotnet build`.
+  </Step>
 
-### Step 2: Deploy your changes
+  <Step title="Install the NuGet package">
+    Add the package to your project:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash
+    dotnet add package ServiceScan.SourceGenerator
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    <Tip>
+      ServiceScan.SourceGenerator is a build-time-only dependency. The NuGet package sets `PrivateAssets="all"` so it is not included in your published output and adds no runtime assembly to your application.
+    </Tip>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    If you prefer to edit the project file directly, the entry looks like this:
 
-### Step 3: Go live
+    ```xml
+    <PackageReference Include="ServiceScan.SourceGenerator" Version="*">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+    ```
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Define your service interface and implementations">
+    Create the interface and the types you want to register. These can live anywhere in your project.
+
+    ```csharp
+    namespace MyApp.Services;
+
+    public interface IMyService { }
+
+    public class ServiceA : IMyService { }
+    public class ServiceB : IMyService { }
+    ```
+  </Step>
+
+  <Step title="Declare the partial method">
+    Create a `partial` class with a `partial` method that takes `IServiceCollection` as a parameter (or as a `this` parameter for an extension method). Decorate the method with `[GenerateServiceRegistrations]`.
+
+    ```csharp
+    using Microsoft.Extensions.DependencyInjection;
+    using ServiceScan.SourceGenerator;
+
+    namespace MyApp;
+
+    public static partial class ServiceCollectionExtensions
+    {
+        [GenerateServiceRegistrations(
+            AssignableTo = typeof(IMyService),
+            Lifetime = ServiceLifetime.Scoped)]
+        public static partial IServiceCollection AddMyServices(
+            this IServiceCollection services);
+    }
+    ```
+
+    <Note>
+      Both the **class** and the **method** must be declared `partial`. The class must be `partial` so the generator can add a second declaration in the same namespace. The method must be `partial` so the generator can emit the implementation body — C# requires that a partial method without a body has exactly one generated implementation.
+    </Note>
+  </Step>
+
+  <Step title="Build and inspect the generated output">
+    Run a build:
+
+    ```bash
+    dotnet build
+    ```
+
+    The source generator discovers every non-abstract type in your assembly that implements `IMyService` and emits the following implementation into your compilation:
+
+    <CodeGroup>
+
+    ```csharp Declaration (your code)
+    public static partial class ServiceCollectionExtensions
+    {
+        [GenerateServiceRegistrations(
+            AssignableTo = typeof(IMyService),
+            Lifetime = ServiceLifetime.Scoped)]
+        public static partial IServiceCollection AddMyServices(
+            this IServiceCollection services);
+    }
+    ```
+
+    ```csharp Generated implementation
+    public static partial class ServiceCollectionExtensions
+    {
+        public static partial IServiceCollection AddMyServices(
+            this IServiceCollection services)
+        {
+            return services
+                .AddScoped<IMyService, ServiceA>()
+                .AddScoped<IMyService, ServiceB>();
+        }
+    }
+    ```
+
+    </CodeGroup>
+
+    You can view the generated file in your IDE (Visual Studio, Rider, or VS Code with C# Dev Kit) under **Analyzers > ServiceScan.SourceGenerator** in the solution explorer, or in the `obj/` folder at `obj/Debug/net*/generated/ServiceScan.SourceGenerator/`.
+  </Step>
+
+  <Step title="Call the method in your startup code">
+    Invoke the generated extension method wherever you configure your `IServiceCollection`:
+
+    ```csharp
+    // Program.cs (ASP.NET Core / .NET 6+)
+    var builder = WebApplication.CreateBuilder(args);
+
+    builder.Services.AddMyServices();
+
+    var app = builder.Build();
+    app.Run();
+    ```
+
+    For older-style `Startup.cs`:
+
+    ```csharp
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services.AddMyServices();
+    }
+    ```
+  </Step>
+</Steps>
+
+## Complete working example
+
+The following is a self-contained example you can drop into a new project to verify everything works end to end.
+
+```csharp
+// Services.cs
+namespace MyApp.Services;
+
+public interface IMyService
+{
+    string Name { get; }
+}
+
+public class ServiceA : IMyService
+{
+    public string Name => nameof(ServiceA);
+}
+
+public class ServiceB : IMyService
+{
+    public string Name => nameof(ServiceB);
+}
+```
+
+```csharp
+// ServiceCollectionExtensions.cs
+using Microsoft.Extensions.DependencyInjection;
+using ServiceScan.SourceGenerator;
+
+namespace MyApp;
+
+public static partial class ServiceCollectionExtensions
+{
+    [GenerateServiceRegistrations(
+        AssignableTo = typeof(Services.IMyService),
+        Lifetime = ServiceLifetime.Scoped)]
+    public static partial IServiceCollection AddMyServices(
+        this IServiceCollection services);
+}
+```
+
+```csharp
+// Program.cs
+using Microsoft.Extensions.DependencyInjection;
+using MyApp;
+using MyApp.Services;
+
+var services = new ServiceCollection();
+services.AddMyServices();
+
+var provider = services.BuildServiceProvider();
+var all = provider.GetServices<IMyService>();
+
+foreach (var svc in all)
+    Console.WriteLine(svc.Name);
+
+// Output:
+// ServiceA
+// ServiceB
+```
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Registering services" icon="layer-group" href="/guides/registering-services">
+    Learn all the ways to control which types get registered and how.
+  </Card>
+  <Card title="Filtering types" icon="filter" href="/guides/filtering-types">
+    Narrow registrations by interface, name pattern, attribute, or assembly.
+  </Card>
+  <Card title="Keyed services" icon="key" href="/guides/keyed-services">
+    Register services with string or type-based keys for named resolution.
+  </Card>
+  <Card title="API reference" icon="book" href="/reference/generate-service-registrations">
+    Full reference for every `[GenerateServiceRegistrations]` property.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

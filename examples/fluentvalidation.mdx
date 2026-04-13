@@ -1,0 +1,64 @@
+---
+title: "Register FluentValidation validators automatically"
+description: "Use ServiceScan to register all IValidator<T> implementations at compile time — an AOT-safe alternative to FluentValidation's runtime assembly scanning."
+---
+
+FluentValidation's built-in `AddValidatorsFromAssembly` extension discovers validators by scanning your assembly at runtime using reflection. This breaks AOT compilation and adds overhead at startup. ServiceScan generates the equivalent registration code at compile time, making it fully AOT-compatible and zero-cost at runtime.
+
+<Note>
+  This approach does not require the `FluentValidation.DependencyInjectionExtensions` package. You only need the core `FluentValidation` package alongside `ServiceScan.SourceGenerator`.
+</Note>
+
+## Setup
+
+<Steps>
+  <Step title="Declare the partial method">
+    Add a partial method to a static class and decorate it with `[GenerateServiceRegistrations]`. Set `AssignableTo` to the open generic `IValidator<>` and choose `ServiceLifetime.Singleton` — validators are stateless and safe to share.
+
+    ```csharp
+    using FluentValidation;
+    using Microsoft.Extensions.DependencyInjection;
+    using ServiceScan.SourceGenerator;
+
+    public static partial class ServiceCollectionExtensions
+    {
+        [GenerateServiceRegistrations(
+            AssignableTo = typeof(IValidator<>),
+            Lifetime = ServiceLifetime.Singleton)]
+        public static partial IServiceCollection AddValidators(
+            this IServiceCollection services);
+    }
+    ```
+  </Step>
+
+  <Step title="What the generator produces">
+    At compile time, ServiceScan scans your assembly for every concrete class that implements `IValidator<T>` and emits a registration for each one. For a project with `UserValidator` and `OrderValidator`, the generated output looks like this:
+
+    ```csharp
+    public static partial class ServiceCollectionExtensions
+    {
+        public static partial IServiceCollection AddValidators(
+            this IServiceCollection services)
+        {
+            return services
+                .AddSingleton<IValidator<User>, UserValidator>()
+                .AddSingleton<IValidator<Order>, OrderValidator>();
+        }
+    }
+    ```
+
+    The list updates automatically whenever you add or remove validator classes — no manual registration changes required.
+  </Step>
+
+  <Step title="Call it in startup">
+    Invoke the generated extension method in your `Program.cs` or wherever you configure your DI container:
+
+    ```csharp
+    builder.Services.AddValidators();
+    ```
+  </Step>
+</Steps>
+
+## Why this is AOT-safe
+
+FluentValidation's `AddValidatorsFromAssembly` calls `Assembly.GetTypes()` at runtime, which requires reflection metadata that the AOT compiler trims away. ServiceScan performs the same discovery during compilation and emits ordinary generic method calls. The published binary contains no reflection-based type scanning, making it compatible with Native AOT and `PublishTrimmed` builds.
